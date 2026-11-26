@@ -342,12 +342,14 @@ function Histogram({
         ? selectedBars[0].start
         : start;
 
-  const changeGran = (g: string) =>
+  const changeGran = (b: (typeof BUCKETS)[number]) => {
+    const parts = b.fmt.split("-").length;
     setHash({
-      g: g === BUCKETS[0].label ? undefined : g,
-      s: undefined,
-      e: undefined,
+      g: b === BUCKETS[0] ? undefined : b.label,
+      s: start && rebucket(start, parts, false),
+      e: end && rebucket(end, parts, true),
     });
+  };
 
   const clear = () => setHash({ s: undefined, e: undefined });
 
@@ -383,7 +385,7 @@ function Histogram({
             <button
               key={b.label}
               className={`px-1.5 rounded ${gran === b.label ? "bg-blue-600 text-white" : "bg-gray-200 text-gray-700 hover:bg-gray-300"}`}
-              onClick={() => changeGran(b.label)}
+              onClick={() => changeGran(b)}
             >
               {b.label}
             </button>
@@ -769,6 +771,16 @@ function nextStart(s: string) {
   ]
     .slice(0, parts.length)
     .join("-");
+}
+
+function rebucket(s: string, parts: number, roundUp: boolean) {
+  const have = s.split("-");
+  const kept = have.slice(0, parts);
+  while (kept.length < parts) kept.push("01");
+  const t = kept.join("-");
+  return roundUp && have.slice(parts).some((p) => p !== "01")
+    ? nextStart(t)
+    : t;
 }
 
 const formatDuration = (ms: number) => {
