@@ -55,7 +55,11 @@ function App() {
   const pitch = useHash("p", Number, 0);
   const start = useHash("s", String);
   const end = useHash("e", String);
-  const gran = useHash("g", String, BUCKETS[0].label);
+  const gran = useHash(
+    "g",
+    (g) => BUCKETS.find((b) => b.label === g) ?? BUCKETS[0],
+    BUCKETS[0],
+  );
 
   const { data: config } = useFetch<Config>("/config", parseJSON);
   const [tick, refetch] = usePollTick(POLL_MS);
@@ -64,7 +68,6 @@ function App() {
   const { geoJSON, histogram, stats, captureViewport } = useMapData({
     start,
     end,
-    gran,
   });
 
   const syncMap = (e: MapLibreEvent) => {
@@ -125,7 +128,7 @@ function App() {
         />
       </Panel>
       <div className="absolute bottom-4 left-4 right-4 z-10 flex flex-col gap-2 max-w-sm">
-        <Histogram data={histogram} start={start} end={end} gran={gran} />
+        <Histogram days={histogram} start={start} end={end} gran={gran} />
         <Panel className="px-3 py-2 min-w-40">
           <div ref={setHistorySlot} />
           <div ref={setNowSlot} />
@@ -317,16 +320,18 @@ function LastSeen({
 }
 
 function Histogram({
-  data,
+  days,
   start,
   end,
   gran,
 }: {
-  data: BucketResp[];
+  days: BucketResp[];
   start: string | undefined;
   end: string | undefined;
-  gran: string;
+  gran: Bucket;
 }) {
+  const data = rollUp(days, gran.len);
+
   const max = data.length ? Math.max(...data.map((d) => d.count)) : 0;
 
   const isSelected = (bucket: string) =>
@@ -342,12 +347,11 @@ function Histogram({
         ? selectedBars[0].start
         : start;
 
-  const changeGran = (b: (typeof BUCKETS)[number]) => {
-    const parts = b.fmt.split("-").length;
+  const changeGran = (b: Bucket) => {
     setHash({
       g: b === BUCKETS[0] ? undefined : b.label,
-      s: start && rebucket(start, parts, false),
-      e: end && rebucket(end, parts, true),
+      s: start && rebucket(start, b.len, false),
+      e: end && rebucket(end, b.len, true),
     });
   };
 
@@ -384,7 +388,7 @@ function Histogram({
           {BUCKETS.map((b) => (
             <button
               key={b.label}
-              className={`px-1.5 rounded ${gran === b.label ? "bg-blue-600 text-white" : "bg-gray-200 text-gray-700 hover:bg-gray-300"}`}
+              className={`px-1.5 rounded ${gran === b ? "bg-blue-600 text-white" : "bg-gray-200 text-gray-700 hover:bg-gray-300"}`}
               onClick={() => changeGran(b)}
             >
               {b.label}
@@ -637,15 +641,7 @@ function usePollTick(ms: number): [number, () => void] {
   return [tick, bump];
 }
 
-function useMapData({
-  start,
-  end,
-  gran,
-}: {
-  start?: string;
-  end?: string;
-  gran?: string;
-}) {
+function useMapData({ start, end }: { start?: string; end?: string }) {
   const [viewport, setViewport] = useState<{
     bounds: LngLatBounds;
     zoom: number;
@@ -678,11 +674,7 @@ function useMapData({
 
     statsUrl = `/stats/history?${statsParams}`;
 
-    const bucket = BUCKETS.find((b) => b.label === gran) ?? BUCKETS[0];
-    const histParams = new URLSearchParams(params);
-    histParams.set("fmt", bucket.fmt);
-
-    histUrl = `/histogram/history?${histParams}`;
+    histUrl = `/histogram/history?${params}`;
   }
 
   const { data: geoJSON = EMPTY_FC } = useFetch(geoUrl, parseGeoJSON);
@@ -753,11 +745,24 @@ const parseHash = (): Record<string, string> =>
       .map((s) => s.split("=")),
   );
 
-const BUCKETS: { label: string; fmt: string }[] = [
-  { label: "Y", fmt: "%Y" },
-  { label: "M", fmt: "%Y-%m" },
-  { label: "D", fmt: "%Y-%m-%d" },
+type Bucket = { label: string; len: number };
+
+const BUCKETS: Bucket[] = [
+  { label: "Y", len: "YYYY".length },
+  { label: "M", len: "YYYY-MM".length },
+  { label: "D", len: "YYYY-MM-DD".length },
 ];
+
+function rollUp(days: BucketResp[], len: number) {
+  const buckets: BucketResp[] = [];
+  for (const d of days) {
+    const start = d.start.slice(0, len);
+    const last = buckets[buckets.length - 1];
+    if (last?.start === start) last.count += d.count;
+    else buckets.push({ start, count: d.count });
+  }
+  return buckets;
+}
 
 function nextStart(s: string) {
   const parts = s.split("-").map(Number);
@@ -773,14 +778,9 @@ function nextStart(s: string) {
     .join("-");
 }
 
-function rebucket(s: string, parts: number, roundUp: boolean) {
-  const have = s.split("-");
-  const kept = have.slice(0, parts);
-  while (kept.length < parts) kept.push("01");
-  const t = kept.join("-");
-  return roundUp && have.slice(parts).some((p) => p !== "01")
-    ? nextStart(t)
-    : t;
+function rebucket(s: string, len: number, roundUp: boolean) {
+  const t = (s + "-01-01").slice(0, len);
+  return roundUp && (t + "-01-01").slice(0, s.length) !== s ? nextStart(t) : t;
 }
 
 const formatDuration = (ms: number) => {

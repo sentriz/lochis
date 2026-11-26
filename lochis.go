@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/subtle"
 	"database/sql"
@@ -133,9 +132,7 @@ func main() {
 		ctx := r.Context()
 		params := r.URL.Query()
 
-		groupFmt := cmp.Or(params.Get("fmt"), "%Y")
-
-		q := sqlb.NewQuery("select strftime(?, time) as start, count(*) as count from history where 1", groupFmt)
+		q := sqlb.NewQuery("select date(time) as start, count(*) as count from history where 1")
 		q.Append("and ?", historyViewportFilter(params))
 		q.Append("group by start order by start")
 		// no time filter, histogram always shows full range so users can switch buckets
